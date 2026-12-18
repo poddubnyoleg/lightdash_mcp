@@ -34,7 +34,9 @@ This tool allows partial updates - you only need to provide the fields you want 
    metric_query: {"dimensions": ["dim1", "dim2"], "metrics": ["metric1"]}
 
 **Important notes:**
-- Uses PATCH endpoint - only provided fields are updated
+- Only provided fields are updated
+- `name` and `description` go through PATCH /api/v1/saved/{uuid}; query, chart and pivot
+  changes create a new chart version (POST /api/v1/saved/{uuid}/version)
 - For metric_query updates, provide only the keys you want to change
 - The tool merges your updates with the existing configuration
 - Use get-chart-details first to see current configuration
@@ -141,14 +143,18 @@ def run(
         version_data["pivotConfig"] = current_chart.get("pivotConfig")
     
     updated_fields = []
-    
+    # Name and description are chart metadata, not versioned fields: the version
+    # endpoint ignores them, so they are sent with PATCH /api/v1/saved/{uuid}.
+    meta_data: dict[str, Any] = {}
+    version_changed = False
+
     # Apply updates
     if name:
-        version_data["name"] = name
+        meta_data["name"] = name
         updated_fields.append(f"name: '{name}'")
-    
+
     if description:
-        version_data["description"] = description
+        meta_data["description"] = description
         updated_fields.append("description")
     
     if metric_query:
@@ -157,6 +163,7 @@ def run(
             # Merge with already-cleaned base_metric_query
             merged_metric_query = deep_merge(base_metric_query, metric_query_updates)
             version_data["metricQuery"] = merged_metric_query
+            version_changed = True
             updated_fields.append(f"metricQuery ({', '.join(metric_query_updates.keys())})")
         except json.JSONDecodeError as e:
             return f"Error parsing metric_query JSON: {str(e)}"
@@ -168,6 +175,7 @@ def run(
             current_chart_config = current_chart.get("chartConfig", {})
             merged_chart_config = deep_merge(current_chart_config, chart_config_updates)
             version_data["chartConfig"] = merged_chart_config
+            version_changed = True
             updated_fields.append("chartConfig")
         except json.JSONDecodeError as e:
             return f"Error parsing chart_config JSON: {str(e)}"
@@ -176,10 +184,12 @@ def run(
         try:
             if pivot_config.lower() == "null":
                 version_data["pivotConfig"] = None
+                version_changed = True
                 updated_fields.append("pivotConfig (removed)")
             else:
                 pivot_config_data = json.loads(pivot_config)
                 version_data["pivotConfig"] = pivot_config_data
+                version_changed = True
                 updated_fields.append("pivotConfig")
         except json.JSONDecodeError as e:
             return f"Error parsing pivot_config JSON: {str(e)}"
@@ -187,10 +197,15 @@ def run(
     if not updated_fields:
         return "No updates provided. Specify at least one field to update (name, description, metric_query, chart_config, or pivot_config)."
     
-    # Create new version using POST endpoint
     try:
-        result = lightdash_client.post(f"/api/v1/saved/{chart_uuid}/version", data=version_data)
-        
+        if version_changed:
+            lightdash_client.post(f"/api/v1/saved/{chart_uuid}/version", data=version_data)
+        if meta_data:
+            meta_data.setdefault("name", current_chart.get("name", ""))
+            meta_data.setdefault("description", current_chart.get("description"))
+            lightdash_client.patch(f"/api/v1/saved/{chart_uuid}", data=meta_data)
+            chart_name = meta_data["name"]
+
         return f"✅ Successfully updated chart '{chart_name}' (UUID: {chart_uuid})\n\nUpdated fields: {', '.join(updated_fields)}"
     
     except Exception as e:

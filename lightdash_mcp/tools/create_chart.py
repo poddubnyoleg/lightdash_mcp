@@ -424,12 +424,12 @@ def run(name: str, table_name: str, space_uuid: str, metric_query: str, chart_co
     
     for am in additional_metrics:
         table = am.get("table", "")
-        name = am.get("name", "")
-        if table and name:
-            metric_field_id = f"{table}_{name}"
+        metric_name = am.get("name", "")
+        if table and metric_name:
+            metric_field_id = f"{table}_{metric_name}"
             if metric_field_id not in current_metrics:
                 current_metrics.append(metric_field_id)
-    
+
     metric_query_data["metrics"] = current_metrics
     
     is_valid, error_msg = validate_chart_config(chart_config_data, metric_query_data)
